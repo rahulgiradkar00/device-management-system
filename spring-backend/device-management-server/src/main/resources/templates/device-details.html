@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title th:text="'Device ' + ${deviceId} + ' | DMS'">Device | DMS</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+    <div class="container">
+        <a class="navbar-brand" href="/devices">Device Management System</a>
+        <div class="navbar-text text-white-50 ms-3" th:text="'Device: ' + ${deviceId}">Device</div>
+    </div>
+</nav>
+
+<main class="container py-4">
+    <div class="d-flex align-items-center justify-content-between mb-3">
+        <div>
+            <h3 class="mb-0" th:text="${deviceId}">DEV001</h3>
+            <div class="text-muted small">
+                <span id="statusLine">
+                    Status:
+                    <span class="badge text-bg-secondary" id="statusBadge">unknown</span>
+                    <span class="ms-2">Last seen:</span>
+                    <span id="lastSeen">-</span>
+                </span>
+            </div>
+        </div>
+        <div class="d-flex gap-2">
+            <a class="btn btn-outline-secondary" href="/devices">Back</a>
+            <button class="btn btn-primary" id="refreshBtn">Request Info</button>
+        </div>
+    </div>
+
+    <div class="alert alert-info" id="hintBox">
+        Click <b>Request Info</b> to publish <code>{"command":"GET_DEVICE_INFO"}</code> to
+        <code th:text="'server/' + ${deviceId} + '/command'">server/DEV001/command</code>.
+        The device responds on <code th:text="'devices/' + ${deviceId} + '/info'">devices/DEV001/info</code> and the UI updates live.
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-body">
+            <div class="d-flex align-items-center gap-2 mb-3">
+                <div class="spinner-border spinner-border-sm text-primary d-none" id="loadingSpinner" role="status"></div>
+                <div class="fw-semibold">Device Info</div>
+                <div class="text-muted small" id="infoMeta"></div>
+            </div>
+
+            <div id="infoContainer"></div>
+            <div class="text-muted" id="emptyState">No device info received yet.</div>
+        </div>
+    </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+
+<script th:inline="javascript">
+    const deviceId = /*[[${deviceId}]]*/ "DEV001";
+    const initialDevice = /*[[${device}]]*/ null;
+    const initialInfo = /*[[${lastInfo}]]*/ null;
+</script>
+
+<script>
+    function formatDate(iso) {
+        if (!iso) return "-";
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return iso;
+        return d.toLocaleString();
+    }
+
+    function setLoading(on) {
+        document.getElementById("loadingSpinner").classList.toggle("d-none", !on);
+        document.getElementById("refreshBtn").disabled = on;
+    }
+
+    function setStatus(statusObj) {
+        const badge = document.getElementById("statusBadge");
+        const lastSeen = document.getElementById("lastSeen");
+        const status = (statusObj && statusObj.status) ? String(statusObj.status) : "unknown";
+        badge.textContent = status;
+        badge.className = "badge " + ((status.toLowerCase() === "online") ? "text-bg-success" : "text-bg-secondary");
+        lastSeen.textContent = formatDate(statusObj && statusObj.lastSeen);
+    }
+
+    function renderInfo(json) {
+        const container = document.getElementById("infoContainer");
+        const empty = document.getElementById("emptyState");
+
+        container.innerHTML = "";
+        const sections = json && json.sections ? json.sections : [];
+        if (!sections || sections.length === 0) {
+            empty.classList.remove("d-none");
+            return;
+        }
+        empty.classList.add("d-none");
+
+        sections.forEach(sec => {
+            const heading = sec.heading || "";
+            const items = sec.items || [];
+
+            const secDiv = document.createElement("div");
+            secDiv.className = "mb-4";
+            secDiv.innerHTML = `<h5 class="mb-3">${heading}</h5>`;
+
+            const list = document.createElement("div");
+            list.className = "row g-2";
+
+            items.forEach(it => {
+                const title = it.title || "";
+                const value = it.value || "";
+                const col = document.createElement("div");
+                col.className = "col-12 col-md-6";
+                col.innerHTML = `
+                    <div class="border rounded p-3 bg-white">
+                        <div class="text-muted small">${title}</div>
+                        <div class="fw-semibold">${value}</div>
+                    </div>
+                `;
+                list.appendChild(col);
+            });
+
+            secDiv.appendChild(list);
+            container.appendChild(secDiv);
+        });
+    }
+
+    async function requestInfo() {
+        setLoading(true);
+        try {
+            await fetch(`/api/devices/${encodeURIComponent(deviceId)}/request-info`, {method: "POST"});
+            document.getElementById("infoMeta").textContent = "Requested. Waiting for device response…";
+        } finally {
+            // We'll stop loading when we actually receive /info via websocket; keep button disabled briefly.
+            setTimeout(() => setLoading(false), 1500);
+        }
+    }
+
+    document.getElementById("refreshBtn").addEventListener("click", requestInfo);
+
+    // Initial render (if server already has something in-memory)
+    if (initialDevice) setStatus(initialDevice);
+    if (initialInfo) renderInfo(initialInfo);
+
+    (function connect() {
+        const socket = new SockJS('/ws');
+        const stompClient = Stomp.over(socket);
+        stompClient.debug = null;
+        stompClient.connect({}, function () {
+            stompClient.subscribe(`/topic/device/${deviceId}/status`, function (msg) {
+                try { setStatus(JSON.parse(msg.body)); } catch (e) {}
+            });
+            stompClient.subscribe(`/topic/device/${deviceId}/info`, function (msg) {
+                try {
+                    const json = JSON.parse(msg.body);
+                    renderInfo(json);
+                    document.getElementById("infoMeta").textContent = "Last updated: " + new Date().toLocaleString();
+                } catch (e) {
+                    console.warn("Bad info payload", e);
+                }
+            });
+        });
+    })();
+</script>
+</body>
+</html>
+

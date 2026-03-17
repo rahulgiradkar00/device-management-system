@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title>Devices | DMS</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+    <div class="container">
+        <a class="navbar-brand" href="/devices">Device Management System</a>
+    </div>
+</nav>
+
+<main class="container py-4">
+    <div class="d-flex align-items-center justify-content-between mb-3">
+        <div>
+            <h3 class="mb-0">Device List</h3>
+            <div class="text-muted small">Live updates via WebSocket</div>
+        </div>
+        <button class="btn btn-outline-secondary btn-sm" onclick="location.reload()">Refresh</button>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                    <tr>
+                        <th>DeviceId</th>
+                        <th>Station</th>
+                        <th>Status</th>
+                        <th>LastSeen</th>
+                        <th class="text-end">Action</th>
+                    </tr>
+                    </thead>
+                    <tbody id="devicesTbody">
+                    <tr th:each="d : ${devices}">
+                        <td class="fw-semibold" th:text="${d.deviceId}">DEV001</td>
+                        <td th:text="${d.station}">ST01</td>
+                        <td>
+                            <span class="badge"
+                                  th:classappend="${d.status} == 'online' ? ' text-bg-success' : ' text-bg-secondary'"
+                                  th:text="${d.status}">online</span>
+                        </td>
+                        <td th:text="${d.lastSeen}">2026-03-17T10:00:00Z</td>
+                        <td class="text-end">
+                            <a class="btn btn-sm btn-primary" th:href="@{'/devices/' + ${d.deviceId}}">View</a>
+                        </td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+<script>
+    function formatDate(iso) {
+        if (!iso) return "";
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return iso;
+        return d.toLocaleString();
+    }
+
+    function renderDevices(devices) {
+        const tbody = document.getElementById("devicesTbody");
+        tbody.innerHTML = "";
+        (devices || []).forEach(d => {
+            const tr = document.createElement("tr");
+            const badgeClass = (d.status || "").toLowerCase() === "online" ? "badge text-bg-success" : "badge text-bg-secondary";
+            tr.innerHTML = `
+                <td class="fw-semibold">${d.deviceId || ""}</td>
+                <td>${d.station || ""}</td>
+                <td><span class="${badgeClass}">${d.status || ""}</span></td>
+                <td>${formatDate(d.lastSeen)}</td>
+                <td class="text-end"><a class="btn btn-sm btn-primary" href="/devices/${encodeURIComponent(d.deviceId || "")}">View</a></td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    (function connect() {
+        const socket = new SockJS('/ws');
+        const stompClient = Stomp.over(socket);
+        stompClient.debug = null;
+        stompClient.connect({}, function () {
+            stompClient.subscribe('/topic/devices', function (msg) {
+                try {
+                    renderDevices(JSON.parse(msg.body));
+                } catch (e) {
+                    console.warn("Bad devices payload", e);
+                }
+            });
+        });
+    })();
+</script>
+</body>
+</html>
+
