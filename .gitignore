@@ -1,3 +1,4 @@
 */build
 */.gradle
 */.idea
+/spring-backend/device-management-server/.idea/
